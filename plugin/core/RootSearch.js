@@ -227,6 +227,37 @@ function todoistAddSections(query, preview) {
 // module, passed in by the backend (core modules never import each
 // other — the filter/group helpers arrive like Calculator.filterHistory
 // does for historySections). [D]
+// A searched verse. The row carries the rendered text so the two-pane view
+// can paint the detail pane without a second RPC; ids stay in one namespace
+// ("bible:<key>") shared by every translation, since verse keys are
+// canonical. [D]
+function bibleVerseCandidate(result) {
+  return {
+    id: result.id,
+    type: "command",
+    kind: "bible-verse",
+    title: result.reference,
+    subtitle: result.snippet,
+    typeLabel: result.abbreviation || "Bible",
+    glyph: "",
+    bibleKey: result.key,
+    bibleVersion: result.version,
+    bibleText: result.text,
+    bibleSource: result.source,
+    bibleReference: result.reference,
+    bibleReferenceShort: result.referenceShort,
+    bibleCopyright: result.copyright || "",
+    bibleCorrected: !!result.corrected,
+    bibleVerse: result.verse || 0,
+    rootSearch: { when: "always" }
+  }
+}
+
+function bibleSections(results) {
+  if (!results || !results.length) return []
+  return [{ id: "bible", title: "", rows: results.map(function(r) { return { candidate: bibleVerseCandidate(r), record: null } }) }]
+}
+
 function todoistSections(tasks, query, nowMs, T) {
   var groups = T.groupTasks(T.filterTasks(tasks, query), nowMs)
   return groups.map(function(g) {
@@ -287,6 +318,29 @@ var BUILTINS = [
     glyph: "",                     // nf-fa-tasks (U+F0AE)
     keywords: ["todoist", "add task", "new task", "todo", "create task"],
     run: { push: { kind: "todoist-add", title: "Add Todoist Task" } },
+    rootSearch: { when: "always" }
+  },
+  // Bible Search (Windows port only): a two-pane verse view with a
+  // translation dropdown, per-verse correction and a fast reference/full-
+  // text search over imported modules plus the bundled KJV. [D]
+  {
+    id: "builtin:bible-search",
+    title: "Bible Search",
+    subtitle: "Search scripture by reference or text",
+    glyph: "",                     // nf-fa-book
+    keywords: ["bible", "scripture", "verse", "verses", "kjv", "gospel", "jesus"],
+    run: { push: { kind: "bible", title: "Bible Search" } },
+    platform: "windows",
+    rootSearch: { when: "always" }
+  },
+  {
+    id: "builtin:bible-import",
+    title: "Import Bible XML",
+    subtitle: "Add a module: Zefania, OSIS, USFM or generic XML",
+    glyph: "",
+    keywords: ["bible", "import", "xml", "zefania", "osis", "usfm", "module", "translation"],
+    run: { push: { kind: "bible-import", title: "Import Bible XML" } },
+    platform: "windows",
     rootSearch: { when: "always" }
   },
   {
@@ -634,6 +688,21 @@ function submenuSections(candidates, menuId, query, ctx, deps) {
 }
 
 function actionsFor(candidate) {
+  // Bible verse: the screenshot's three actions plus the two user-asked
+  // additions — Fix Translation and Reset to Source. Ctrl+E / Ctrl+O are
+  // wired in the Windows key handler; everything else reuses existing
+  // ↵ / Ctrl+↵ / Ctrl+Shift+↵ slots. [D]
+  if (candidate.kind === "bible-verse") {
+    var list = [
+      { id: "open", title: "Copy to Clipboard", shortcut: "↵", section: "primary", icon: "" },
+      { id: "bible-paste", title: "Paste in Active App", shortcut: "Ctrl ↵", section: "primary", icon: "" },
+      { id: "bible-gateway", title: "Open at BibleGateway.com", shortcut: "Ctrl O", section: "primary", icon: "" },
+      { id: "bible-edit", title: "Fix Translation", shortcut: "Ctrl E", section: "configure", icon: "" }
+    ]
+    if (candidate.bibleCorrected) list.push({ id: "bible-reset", title: "Reset to Source", shortcut: "", section: "configure", icon: "" })
+    list.push({ id: "bible-copy", title: "Copy Reference and Text", shortcut: "Ctrl Shift C", section: "copy", icon: "" })
+    return list
+  }
   // Todoist add row: ↵ creates the task via POST /tasks/quick. [D]
   if (candidate.kind === "todoist-add") {
     return [
@@ -650,13 +719,13 @@ function actionsFor(candidate) {
       { id: "copy", title: "Copy Task Title", shortcut: "Ctrl Shift ↵", section: "copy", icon: "" }
     ]
   }
-  // Quick Capture: ↵ or Ctrl+↵ saves (respecting the mode) — the note
-  // field submits on Control+Enter like a multiline note box. "Save as
-  // New File" stays available from the action panel for the per-capture
+  // Quick Capture is a multiline editor (Enter = newline, like the
+  // screenshot): only Ctrl+↵ saves, respecting the mode. "Save as New
+  // File" stays available from the action panel for the per-capture
   // same-vs-new override. [D]
   if (candidate.kind === "quick-capture") {
     return [
-      { id: "open", title: "Save Capture", shortcut: "↵", section: "primary", icon: "" },
+      { id: "open", title: "Save Capture", shortcut: "Ctrl ↵", section: "primary", icon: "" },
       { id: "save-new", title: "Save as New File", shortcut: "", section: "primary", icon: "" },
       { id: "reveal-folder", title: "Reveal Folder", shortcut: "", section: "primary", icon: "" },
       { id: "copy-note", title: "Copy Note Text", shortcut: "Ctrl Shift C", section: "copy", icon: "" }
@@ -793,6 +862,15 @@ function aboutFor(c, nowMs) {
   function add(label, value) {
     if (value !== undefined && value !== null && String(value) !== "") rows.push({ label: label, value: String(value) })
   }
+  if (c.kind === "bible-verse") {
+    add("Reference", c.bibleReference)
+    add("Translation", c.typeLabel)
+    add("Corrected", c.bibleCorrected ? "Yes — local override" : "No")
+    add("Text", c.bibleText)
+    add("Copyright", c.bibleCopyright)
+    add("ID", c.id)
+    return rows
+  }
   if (c.kind === "todoist-task" || c.kind === "todoist-add") {
     add("Task", c.content || c.title)
     if (c.dueLabel) add("Due", c.dueLabel)
@@ -872,6 +950,8 @@ if (typeof module !== "undefined") {
     todoistSections: todoistSections,
     quickCaptureCandidate: quickCaptureCandidate,
     quickCaptureSections: quickCaptureSections,
+    bibleVerseCandidate: bibleVerseCandidate,
+    bibleSections: bibleSections,
     URL_ID: URL_ID,
     typedUrl: typedUrl,
     urlCandidate: urlCandidate,

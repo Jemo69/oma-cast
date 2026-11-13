@@ -24,6 +24,8 @@ var Agent = require("../../plugin/core/Agent.js")
 var SettingsView = require("../../plugin/core/SettingsView.js")
 var QuickCapture = require("../../plugin/core/QuickCapture.js")
 var Todoist = require("../../plugin/core/Todoist.js")
+var Bible = require("../../plugin/core/Bible.js")
+var bibleLib = require("./bible-library.js")
 var todoistLib = require("./todoist")
 var winSettings = require("./windows-settings")
 var themes = require("./themes")
@@ -65,6 +67,13 @@ function createBackend(opts) {
     getToken: function() { return String(process.env.TODOIST_TOKEN || config.todoistToken || "").trim() },
     log: function(level, text, meta) { log(level, "todoist", text, meta) }
   })
+  // The Bible service is local-only: bundled KJV + user-imported modules,
+  // no network. opts.bible injects a stub in tests. [D]
+  var bible = opts.bible || bibleLib.createBibleLibrary({
+    paths: paths,
+    bundledDir: opts.bibleBundledDir || undefined,
+    log: function(level, text, meta) { log(level, "bible", text, meta) }
+  })
 
   function log(level, category, message, metadata) {
     if (!Log.shouldLog(level, config.logLevel)) return
@@ -91,6 +100,7 @@ function createBackend(opts) {
     // Bumped whenever the cached Todoist task list changes — the UIs poll
     // it like calculatorRevision and rebuild the list when it moves. [D]
     get todoistRevision() { return todoist ? todoist.revision : 0 },
+    get bibleRevision() { return bible ? bible.revision : 0 },
     get ready() { return directoriesReady && settingsStore.loaded && frecencyStore.loaded && calculatorStore.loaded },
     get storeRevision() { return storeRevision },
     get candidatesRevision() { return candidatesRevision },
@@ -448,7 +458,9 @@ function createBackend(opts) {
         fs.writeFileSync(full, QuickCapture.newFileContent(q, nowMs()), "utf8")
       }
     } catch (e) { throw new Error("Cannot write " + full + ": " + (e && e.message || e)) }
-    if (candidatesById["builtin:quick-capture"]) recordVisit("builtin:quick-capture", q)
+    // Single-line preview earns the frecency visit: the full note is
+    // multiline and must not land in root search history (Up-recall). [D]
+    if (candidatesById["builtin:quick-capture"]) recordVisit("builtin:quick-capture", QuickCapture.previewTitle(q))
     var shown = full.length > 60 ? "…" + full.slice(-59) : full
     log("info", "quick-capture", "saved", { file: full, mode: t.mode })
     return { close: true, hud: "Captured to " + t.file, toast: null, path: full, shown: shown }
@@ -659,6 +671,43 @@ function createBackend(opts) {
     return { close: true }
   }
 
+  // Verse rows resolve against the local Bible library, not the candidate
+  // list. The three screenshot actions plus Fix Translation / Reset are all
+  // synchronous; the edited text goes through the correction overlay, so
+  // the source module is never rewritten. [D]
+  function bibleAction(id, action, values) {
+    var key = String(id).slice("bible:".length)
+    var ver = String((values && values.version) || (bible.getVersion() || {}).id || "")
+    var v = bible.getVerse(ver, key)
+    var combined = v.reference + " — " + v.text
+    switch (action) {
+      case "open": // Copy to Clipboard
+        if (host.copy) host.copy(v.text)
+        return { close: true, hud: "Copied to Clipboard" }
+      case "bible-paste":
+        if (host.pasteText) host.pasteText(v.text)
+        return { close: true }
+      case "bible-gateway":
+        if (host.openExternal) host.openExternal(bible.bibleGatewayUrl(v.reference, ver))
+        return { close: true }
+      case "bible-copy":
+        if (host.copy) host.copy(combined)
+        return { close: true, hud: "Copied to Clipboard" }
+      case "bible-edit":
+        return { push: { kind: "bible-edit", title: "Fix Translation", key: key, version: ver,
+          value: v.text, original: v.source, reference: v.reference } }
+      case "bible-save":
+        var text = String((values && values.text) || "").trim()
+        if (!text) throw new Error("Type the corrected text first")
+        bible.setCorrection(ver, key, text)
+        return { toast: { style: "success", title: "Translation fixed" }, pop: true }
+      case "bible-reset":
+        bible.clearCorrection(ver, key)
+        return { toast: { style: "success", title: "Reset to source text" }, pop: true }
+    }
+    throw new Error("Unknown action " + action)
+  }
+
   function performAction(data) {
     var id = String(data && data.id || "")
     var action = String(data && data.action || "open")
@@ -708,6 +757,11 @@ function createBackend(opts) {
                 return { toast: { style: "failure", title: "Set TODOIST_TOKEN or add \"todoistToken\" to config.json — see README" } }
               }
               if (candidate.run.push.kind === "todoist" && todoist) todoist.refresh().then(null, todoistFail)
+            }
+            // Carry the active translation into the pushed Bible view so it
+            // paints the right text even if it was changed from another view.
+            if (candidate.run.push.kind === "bible" || candidate.run.push.kind === "bible-import") {
+              return { push: Object.assign({}, candidate.run.push, { version: (bible.getVersion() || {}).id || "" }) }
             }
             return { push: candidate.run.push }
           }
@@ -785,6 +839,7 @@ function createBackend(opts) {
           // How many Start Menu / Desktop / Store entries the library
           // holds — `oma-cast doctor` prints it to catch a short list. [D]
           applications: apps ? apps.entries.length : 0,
+          bible: bible.info(),
           methods: Rpc.methods(registry)
         }
       },
@@ -862,6 +917,15 @@ function createBackend(opts) {
           }).map(processCandidate)
           sections = prows.length ? [{ id: "processes", title: "", rows: prows.map(toRow) }] : []
         } else if (view && view.kind === "calculator-history") sections = RootSearch.historySections(calculatorStore.doc.history, query, ctx.nowMs, CalculatorMod().filterHistory)
+        else if (view && view.kind === "bible") {
+          try {
+            var bid = String(view.version || (bible.getVersion() || {}).id || "")
+            sections = RootSearch.bibleSections(bible.search(query, bid, 12))
+          } catch (e) { log("error", "bible", "search failed: " + (e && e.message || e)); sections = [] }
+        }
+        // The correction editor and the import path entry are full-width
+        // input surfaces, not row lists (like quick capture / setting-edit).
+        else if (view && (view.kind === "bible-edit" || view.kind === "bible-import")) sections = []
         else if (view && view.kind === "todoist") sections = RootSearch.todoistSections(todoist.tasks, query, nowMs(), Todoist)
         // The add view is a structured ExtensionForm (the editor card),
         // not a live row: no sections, the form submits via submitAddForm. [D]
@@ -947,6 +1011,11 @@ function createBackend(opts) {
         if (rowId.indexOf("setting:") === 0) return actionsForSetting()
         if (rowId.indexOf("winset:") === 0) return actionsForWindowsSetting()
         if (rowId === "builtin:windows-settings") return [{ id: "open", title: "Open Windows Settings", shortcut: "↵", section: "primary", icon: "\uf17a" }]
+        if (rowId.indexOf("bible:") === 0) {
+          var bkey = String(rowId).slice("bible:".length)
+          var bver = String((bible.getVersion() || {}).id || "")
+          return RootSearch.actionsFor({ kind: "bible-verse", bibleCorrected: !!bible.correction(bver, bkey) })
+        }
         if (rowId.indexOf("process:") === 0) return actionsForProcess(processRow(String(rowId).slice("process:".length)))
         if (rowId.indexOf("file:") === 0) return FileSearchMod().actionsForFile()
         if (rowId.indexOf("web-search:") === 0) {
@@ -992,6 +1061,13 @@ function createBackend(opts) {
             { label: "Category", value: wpage.category },
             { label: "URI", value: wpage.uri }
           ]
+        }
+        if (rowId.indexOf("bible:") === 0) {
+          var bk = String(rowId).slice("bible:".length)
+          try {
+            var bver2 = String((bible.getVersion() || {}).id || "")
+            return RootSearch.aboutFor(RootSearch.bibleVerseCandidate(bible.getVerse(bver2, bk)), now2 || nowMs())
+          } catch (e) { return [] }
         }
         if (rowId.indexOf("process:") === 0) {
           var prow = processRow(String(rowId).slice("process:".length))
@@ -1115,9 +1191,33 @@ function createBackend(opts) {
           if (!entry) throw new Error("No such history entry")
           return calculatorAction(String(data.action || "open"), entry, entry.id)
         }
+        // Bible verse rows (copy / paste / BibleGateway / Fix Translation).
+        if (data && String(data.id || "").indexOf("bible:") === 0) {
+          return bibleAction(String(data.id), String(data.action || "open"), data.arguments || {})
+        }
         return performAction(data)
       },
       getSearchHistory: function() { return frecencyStore.loaded ? frecencyStore.doc.searchHistory : [] }
+    })
+
+    // Local Bible service. Every method is synchronous and offline: modules
+    // come from disk or the bundled KJV; no translation API is contacted. [D]
+    Rpc.register(registry, "bible", {
+      versions: function() { return bible.versions() },
+      getVersion: function() { return bible.getVersion() },
+      setVersion: function(data) { return bible.setVersion(String(data && data.id || "")) },
+      search: function(data) {
+        return bible.search(String(data && data.query || ""), String(data && data.version || ""), Number(data && data.limit) || 10)
+      },
+      getVerse: function(data) { return bible.getVerse(String(data && data.version || ""), String(data && data.key || "")) },
+      importFile: function(data) { return bible.importFile(String(data && data.path || "")) },
+      correction: function(data) { return bible.correction(String(data && data.version || ""), String(data && data.key || "")) },
+      correctionSet: function(data) {
+        return bible.setCorrection(String(data && data.version || ""), String(data && data.key || ""), String(data && data.text || ""))
+      },
+      correctionClear: function(data) { return bible.clearCorrection(String(data && data.version || ""), String(data && data.key || "")) },
+      gatewayUrl: function(data) { return bible.bibleGatewayUrl(String(data && data.reference || ""), String(data && data.version || "")) },
+      info: function() { return bible.info() }
     })
 
     // Names from Raycast's calculator namespace (ref 02 §2).
@@ -1194,6 +1294,10 @@ function createBackend(opts) {
     directoriesReady = true
 
     registerServices()
+    if (bible) {
+      bible.on(function(method, data) { emit(method, data) })
+      bible.start()
+    }
     settingsStore.on("changed", function() { storeRevision++ })
     frecencyStore.on("changed", function() { storeRevision++ })
     calculatorStore.on("changed", function() { storeRevision++ })
@@ -1258,6 +1362,7 @@ function createBackend(opts) {
     settingsStore.dispose()
     frecencyStore.dispose()
     calculatorStore.dispose()
+    if (bible) bible.dispose()
     if (configWatcher) { try { configWatcher.close() } catch (e) {} }
   }
 

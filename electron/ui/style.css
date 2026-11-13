@@ -517,27 +517,135 @@ html, body {
   white-space: pre;
 }
 
-/* Extension Form (ref 03 §2.4): every field kind. */
+/* Extension Form (ref 03 §2.4): every field kind. Labels carry the
+   theme foreground explicitly: inherited body text is too dim on the
+   dark card. [D] */
+#todoform { color: var(--fg); }
 .form-field { display: flex; flex-direction: column; gap: 4px; margin: 5px 0; }
-.form-label { font-weight: 600; }
+.form-label { font-weight: 600; color: var(--fg); opacity: 0.9; }
 .form-field input[type="text"], .form-field input[type="password"],
 .form-field input[type="date"], .form-field input[type="datetime-local"],
 .form-field textarea, .form-field select {
   background: var(--color-input-bg, rgba(255,255,255,0.06));
-  color: inherit; border: 1px solid rgba(128,128,128,0.35);
+  color: var(--fg); border: 1px solid rgba(128,128,128,0.35);
   border-radius: 6px; padding: 6px 8px; font: inherit; width: 100%; box-sizing: border-box;
 }
+.form-field select option { color: #111; }
 .form-field textarea { min-height: 64px; resize: vertical; }
-.form-check { display: flex; gap: 8px; align-items: center; }
+.form-check { display: flex; gap: 8px; align-items: center; color: var(--fg); }
 .form-sep { border: none; border-top: 1px solid rgba(128,128,128,0.35); width: 100%; }
-.form-desc { opacity: 0.85; }
-.form-info { opacity: 0.6; font-size: 0.9em; }
+.form-desc { color: var(--fg); opacity: 0.85; }
+.form-info { color: var(--fg); opacity: 0.6; font-size: 0.9em; }
+.form-advanced {
+  background: none; border: none; padding: 4px 0; font: inherit;
+  color: var(--fg); opacity: 0.6; cursor: pointer; text-align: left;
+}
 
 /* Todoist add form (the editor card): ExtensionForm rows + submit. */
 #todoform { overflow-y: auto; padding: 6px 12px 10px; }
+
+/* Quick Capture editor (like the screenshot): a multiline note box —
+   Enter is a newline, Ctrl+Enter saves — with a hint and a character
+   counter underneath. */
+#captureform { overflow-y: auto; padding: 10px 12px; color: var(--fg); }
+#captureinput {
+  width: 100%; box-sizing: border-box;
+  min-height: 180px;
+  background: transparent; color: inherit;
+  border: none; outline: none; resize: none;
+  font: inherit;
+}
+#captureinput::placeholder { opacity: 0.45; }
+#capturemeta {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-top: 6px;
+  font-size: 11px;
+  opacity: 0.55;
+}
 .form-submit {
   display: block; margin: 10px 0 2px auto; padding: 6px 16px;
   background: var(--accent, #7aa2f7); color: #fff; border: none;
   border-radius: 6px; font: inherit; cursor: pointer;
 }
 .form-submit:active { opacity: 0.8; }
+
+/* --- Bible Search ------------------------------------------------------- */
+/* The translation picker lives where the root filter sits on the launcher;
+   one button, one popup panel, no extra window chrome. [D] */
+#versionbutton {
+  position: absolute; right: 16px;
+  height: 28px;
+  display: none; align-items: center; gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-6);
+  background: var(--filter-bg);
+  border: 1px solid rgba(250, 250, 250, 0.12);
+  cursor: pointer; white-space: nowrap;
+}
+#versionbutton.open { background: var(--filter-bg-open); }
+#version-title { color: var(--fg); font-size: 11px; font-family: var(--font-menu); line-height: 1; }
+#version-caret { color: var(--fg); opacity: 0.6; font-size: 11px; line-height: 1; }
+
+#bible {
+  position: absolute; left: 0; right: 0; top: 4px; bottom: 4px;
+  display: flex;
+}
+#bible[hidden], #bible.hidden { display: none; }
+#bible-list {
+  flex: 0 0 34%;
+  max-width: 250px;
+  overflow-y: auto;
+  padding-right: 8px;
+  border-right: 1px solid rgba(250, 250, 250, 0.12);
+  scrollbar-width: none;
+}
+#bible-list::-webkit-scrollbar { display: none; }
+.bible-row {
+  display: flex; flex-direction: column; justify-content: center;
+  padding: 0 12px;
+  border-radius: var(--radius-6);
+  cursor: pointer;
+  color: var(--fg); font-family: var(--font-menu);
+}
+.bible-row.selected { background: var(--sel-bg); }
+.bible-row .ref { font-size: 12px; white-space: nowrap; }
+.bible-row .snippet {
+  font-size: 10px; opacity: 0.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: 2px;
+}
+#bible-detail {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px 8px 8px 18px;
+  color: var(--fg); font-family: var(--font-menu);
+  scrollbar-width: none;
+}
+#bible-detail::-webkit-scrollbar { display: none; }
+#bible-text {
+  font-size: 15px; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word;
+}
+#bible-ref { margin-top: 16px; font-size: 12px; }
+#bible-copyright {
+  margin-top: 14px; padding-top: 10px;
+  border-top: 1px solid rgba(250, 250, 250, 0.12);
+  font-size: 11px; font-style: italic; opacity: 0.7;
+}
+#bible-badge {
+  display: none; margin-top: 10px;
+  font-size: 10px; color: var(--accent);
+}
+#bible-badge.visible { display: block; }
+
+/* Correction editor and import path entry share the editor treatment. */
+#bibleedit { overflow-y: auto; padding: 10px 12px; color: var(--fg); }
+#bibleedit textarea {
+  width: 100%; box-sizing: border-box;
+  min-height: 180px;
+  background: transparent; color: inherit;
+  border: none; outline: none; resize: none;
+  font: inherit;
+}
+#bibleedit textarea::placeholder { opacity: 0.45; }
+#bibleedithint { padding-top: 6px; font-size: 11px; opacity: 0.55; }

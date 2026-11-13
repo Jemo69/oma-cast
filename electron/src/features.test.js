@@ -133,7 +133,11 @@ test("the index walks, excludes, hides, and round-trips its cache", async () => 
 
   const idx = createFileIndex({ roots: [root], home: root, cachePath })
   idx.start()
-  await new Promise(r => setTimeout(r, 200))
+  // The walk is asynchronous; a fixed 200 ms sleep flaked when the full
+  // suite ran files in parallel and the CPU was busy. Poll instead. [D]
+  for (var waited = 0; waited < 2000 && !idx.ready; waited += 20) {
+    await new Promise(r => setTimeout(r, 20))
+  }
   assert.equal(idx.ready, true)
   const names = idx.entries.map(e => e.n)
   assert.ok(names.includes("notes.txt"), "file indexed")

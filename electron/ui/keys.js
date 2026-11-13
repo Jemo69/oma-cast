@@ -9,6 +9,7 @@ var Agent = require("../../plugin/core/Agent.js")
 function closePopups() {
   W.actionPanelOpen = false
   W.dropdownOpen = false
+  W.versionPanelOpen = false
   W.toastPanelOpen = false
   W.aboutOpen = false
   W.alert = null
@@ -25,7 +26,7 @@ function push(next) {
   var saved = W.stack.slice()
   saved[saved.length - 1] = Object.assign({}, view(), { query: W.query, selectedIndex: W.selectedIndex })
   W.stack = saved.concat([next])
-  W.query = (next.kind === "alias" || next.kind === "setting-edit") ? (next.value || "") : ""
+  W.query = (next.kind === "alias" || next.kind === "setting-edit" || next.kind === "bible-edit" || next.kind === "bible-import") ? (next.value || "") : ""
   rebuild(true)
 }
 
@@ -163,6 +164,110 @@ function submitAddForm() {
   if (!res.ok) { W.addSubmitting = false; showToast("failure", res.error); return }
 }
 
+// Quick Capture is a multiline editor (Enter = newline, like the
+// screenshot); only Ctrl+Enter saves. Focused keys edit the textarea
+// natively ("editor" passes them through); unfocused keys append like
+// the query bar and hand focus back to the editor. [D]
+function submitCapture() {
+  if (!String(W.query || "").trim()) { showToast("failure", "Type a note first"); return }
+  perform("open")
+}
+function handleCaptureKey(e, enter, ctrl, alt, shift) {
+  if (enter && ctrl && !shift && !alt) { submitCapture(); return true }
+  var t = document.activeElement
+  var focused = !!(t && el.captureinput && t === el.captureinput)
+  if (focused) {
+    // Empty-box Backspace pops like the query bar; everything else edits
+    // natively and syncs back through the input listener. [D]
+    if (e.key === "Backspace" && !W.query && !atRoot()) return false
+    if (enter && !ctrl) return "editor"
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown") && !ctrl && !alt) return "editor"
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") return "editor"
+    if (e.key === "Backspace" || e.key === "Delete") return "editor"
+    if (isTyping(e)) return "editor"
+    return false
+  }
+  if (enter && !ctrl && !alt) { setQuery((W.query || "") + "\n"); try { el.captureinput.focus() } catch (err) {} return true }
+  if (isTyping(e)) { setQuery((W.query || "") + e.key); try { el.captureinput.focus() } catch (err) {} return true }
+  if (e.key === "Backspace" && !ctrl && !alt) { setQuery(String(W.query || "").slice(0, -1)); try { el.captureinput.focus() } catch (err) {} return true }
+  return false
+}
+
+// Translation fixes edit the overlay, never the imported module. The editor
+// is a multiline box like Quick Capture: Enter is a newline, only Ctrl+↵
+// saves. [D]
+function submitBibleEdit() {
+  var v = view()
+  var text = String(W.query || "").trim()
+  if (!text) { showToast("failure", "Type the corrected text first"); return }
+  var r = backend.callSync("bible.correctionSet", { version: v.version || "", key: v.key || "", text: text })
+  if (!r.ok) { showToast("failure", r.error); return }
+  pop()
+  showToast("success", "Translation fixed")
+  rebuild(false)
+}
+
+function handleBibleEditKey(e, enter, ctrl, alt, shift) {
+  if (enter && ctrl && !shift && !alt) { submitBibleEdit(); return true }
+  var t = document.activeElement
+  var focused = !!(t && el.bibleeditinput && t === el.bibleeditinput)
+  if (focused) {
+    if (e.key === "Backspace" && !W.query && !atRoot()) return false
+    if (enter && !ctrl) return "editor"
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown") && !ctrl && !alt) return "editor"
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") return "editor"
+    if (e.key === "Backspace" || e.key === "Delete") return "editor"
+    if (isTyping(e)) return "editor"
+    return false
+  }
+  if (enter && !ctrl && !alt) { setQuery((W.query || "") + "\n"); try { el.bibleeditinput.focus() } catch (err) {} return true }
+  if (isTyping(e)) { setQuery((W.query || "") + e.key); try { el.bibleeditinput.focus() } catch (err) {} return true }
+  if (e.key === "Backspace" && !ctrl && !alt) { setQuery(String(W.query || "").slice(0, -1)); try { el.bibleeditinput.focus() } catch (err) {} return true }
+  return false
+}
+
+// Import takes one path on a full-width entry view (like setting-edit). The
+// backend detects the XML format and makes the new module active on success.
+function submitBibleImport() {
+  var file = String(W.query || "").trim()
+  if (!file) { showToast("failure", "Type the path to a Bible XML file"); return }
+  var r = backend.callSync("bible.importFile", { path: file })
+  if (!r.ok) { showToast("failure", r.error); return }
+  popToRoot()
+  showToast("success", "Imported " + r.data.name + " · " + r.data.verseCount + " verses")
+}
+
+// The header picker: installed translations + an Import row. Selecting a
+// version updates the current Bible view in place, keeping the query. [D]
+function toggleVersionPanel() {
+  flushRebuild()
+  if (W.versionPanelOpen) { W.versionPanelOpen = false; renderPanels(); renderHeader(); return }
+  var r = backend.callSync("bible.versions", null)
+  var versions = r.ok ? r.data : []
+  var current = backend.callSync("bible.getVersion", null)
+  var active = current && current.ok && current.data ? current.data.id : ""
+  versionPanelState.filter = ""
+  versionPanelState.actions = versions.map(function(v) {
+    return { id: v.id, title: v.label || v.name, shortcut: v.id === active ? "✓" : "", section: "translations", icon: "" }
+  }).concat([{ id: "__import", title: "Import Bible XML…", shortcut: "", section: "configure", icon: "" }])
+  versionPanelState.selectedIndex = 0
+  versionPanelState.refilter()
+  W.versionPanelOpen = versions.length > 0
+  renderPanels()
+  renderHeader()
+}
+
+function setBibleVersion(id) {
+  W.versionPanelOpen = false
+  if (id === "__import") { push({ kind: "bible-import", title: "Import Bible XML", value: "" }); renderAll(); return }
+  var r = backend.callSync("bible.setVersion", { id: id })
+  if (!r.ok) { showToast("failure", r.error); return }
+  var v = view()
+  if (v.kind === "bible") v.version = id
+  rebuild(false)
+  renderAll()
+}
+
 function perform(actionId, index) {
   flushRebuild()
   if (index !== undefined && index >= 0) select(index)
@@ -191,6 +296,7 @@ function request(payload) {
     return
   }
   if (outcome.toast) showToast(outcome.toast.style, outcome.toast.title, outcome.toast.actions)
+  if (outcome.pop) { pop(); renderAll(); return }
   rebuild(false)
 }
 
@@ -309,6 +415,20 @@ function saveSettingEdit() {
 }
 
 function pasteClipboard() {
+  // Capture is multiline: keep newlines (normalized) and insert at the
+  // caret when the editor is focused, else append like the query bar. [D]
+  if (view().kind === "quick-capture") {
+    var kept = host.readText().replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/[\u2028\u2029]+/g, "\n")
+    if (!kept) return
+    var t = document.activeElement
+    if (t && t === el.captureinput) {
+      var s = t.selectionStart !== null && t.selectionStart !== undefined ? t.selectionStart : t.value.length
+      var e2 = t.selectionEnd !== null && t.selectionEnd !== undefined ? t.selectionEnd : t.value.length
+      t.value = t.value.slice(0, s) + kept + t.value.slice(e2)
+      t.dispatchEvent(new Event("input", { bubbles: true }))
+    } else setQuery((W.query || "") + kept)
+    return
+  }
   var text = host.readText().replace(/[\r\n\u2028\u2029]+/g, " ")
   if (!text) return
   if (W.actionPanelOpen) { actionPanelState.filter += text; actionPanelState.refilter() }
@@ -360,6 +480,7 @@ function handleEscape(shift) {
   if (W.alert) { W.alert = null; renderPanels(); return }
   if (W.aboutOpen) { W.aboutOpen = false; renderPanels(); return }
   if (W.dropdownOpen) { W.dropdownOpen = false; renderPanels(); renderHeader(); return }
+  if (W.versionPanelOpen) { W.versionPanelOpen = false; renderPanels(); renderHeader(); return }
   if (W.toastPanelOpen) { toggleToastPanel(); return }
   if (W.actionPanelOpen) { W.actionPanelOpen = false; renderPanels(); renderHeader(); return }
   if (W.argFocus >= 0 && !shift) { W.argFocus = -1; renderAll(); return }
@@ -470,6 +591,7 @@ function handleKey(e) {
     if (ctrl && !shift && kl === "p") { W.dropdownOpen = false; renderPanels(); renderHeader(); return true }
     return handlePopupKey(e, dropdownState, ctrl, alt)
   }
+  if (W.versionPanelOpen) return handlePopupKey(e, versionPanelState, ctrl, alt)
   if (W.toastPanelOpen) {
     if (ctrl && kl === "t") { toggleToastPanel(); return true }
     return handlePopupKey(e, toastPanelState, ctrl, alt)
@@ -489,9 +611,30 @@ function handleKey(e) {
     if (ctrl && !shift && kl === "p") { toggleDropdown(); return true }
     if (ctrl && !shift && kl === "t") { toggleToastPanel(); return true }
     if (view().kind === "web-search" && enter && !ctrl && !alt && !String(W.query || "").trim()) { showToast("failure", "Type a query first"); return true }
-    if (view().kind === "quick-capture" && enter && !shift && !alt && !String(W.query || "").trim()) { showToast("failure", "Type a note first"); return true }
     if (view().kind === "todoist-add") return handleAddFormKey(e, enter, ctrl, alt, shift)
-    if (view().kind === "quick-capture" && enter && ctrl && !shift && !alt) { perform("open"); return true }
+    // Bible Search: Ctrl+O opens the verse at BibleGateway, Ctrl+E opens
+    // the correction editor. Both reuse the IDs advertised in the panel. [D]
+    if (view().kind === "bible") {
+      if (ctrl && !shift && !alt && kl === "o") { performIfOffered(["bible-gateway"]); return true }
+      if (ctrl && !shift && !alt && kl === "e") { performIfOffered(["bible-edit"]); return true }
+    }
+    if (view().kind === "bible-import") {
+      if (enter && !ctrl && !alt) { submitBibleImport(); return true }
+    }
+    if (view().kind === "bible-edit") {
+      var bedit = handleBibleEditKey(e, enter, ctrl, alt, shift)
+      if (bedit === true) return true
+      if (bedit === "editor") return false
+      return true
+    }
+    // Capture editor: Enter is a newline (native to the textarea when
+    // focused, appended here when not); only Ctrl+Enter saves. [D]
+    if (view().kind === "quick-capture") {
+      var cap = handleCaptureKey(e, enter, ctrl, alt, shift)
+      if (cap === true) return true
+      if (cap === "editor") return false
+    }
+    if (view().kind === "quick-capture" && enter) return true
     if (enter && ctrl && shift) { performNth(2); return true }
     if (enter && ctrl) { performNth(1); return true }
     if (enter) { performNth(0); return true }
@@ -515,7 +658,7 @@ function handleKey(e) {
     if (k === "PageUp") { move(-8); return true }
     if (k === "PageDown") { move(8); return true }
     if (ctrl && shift && kl === "f") { performIfOffered(["favorite-add", "favorite-remove"]); return true }
-    if (ctrl && shift && kl === "c") { performIfOffered(["copy-command", "copy-id", "copy-question-answer", "copy-path", "copy-pid", "copy-url", "copy-note", "copy"]); return true }
+    if (ctrl && shift && kl === "c") { performIfOffered(["copy-command", "copy-id", "copy-question-answer", "copy-path", "copy-pid", "copy-url", "copy-note", "bible-copy", "copy"]); return true }
     if (ctrl && shift && kl === "d") { performIfOffered(["delete-all-entries"]); return true }
     if (ctrl && kl === "d") { performIfOffered(["delete-entry"]); return true }
     if (alt && shift && kl === "d") { performIfOffered(["disable"]); return true }
@@ -554,6 +697,10 @@ el.lead.addEventListener("mousedown", function(e) {
 el.filterbutton.addEventListener("mousedown", function(e) {
   e.stopPropagation()
   toggleDropdown()
+})
+el.versionbutton.addEventListener("mousedown", function(e) {
+  e.stopPropagation()
+  toggleVersionPanel()
 })
 el.alertCancel.addEventListener("mousedown", function(e) {
   e.stopPropagation()
@@ -612,6 +759,14 @@ backend.onNotification(function(method, data) {
   // config.json changed (Theme/Font/gaps/corner in the Settings view, or
   // the file edited on disk): repaint in place.
   if (method === "settings.configChanged") retheme()
+  // A translation switch or a saved fix repaints the open Bible view in
+  // place; the query stays so the user keeps their search context. [D]
+  if (method === "bible.versionChanged" && view().kind === "bible") {
+    view().version = data.version
+    rebuild(false)
+    renderHeader()
+  }
+  if (method === "bible.correctionChanged" && view().kind === "bible" && !W.actionPanelOpen && !W.alert) rebuild(false)
   if (method === "agent.launchFailed" && W.shown) showToast("failure", data.message)
   if (method === "todoist.tasksChanged" && W.shown && !W.actionPanelOpen && !W.alert) rebuild(false)
   if ((method === "todoist.taskAdded" || method === "todoist.taskCompleted" || method === "todoist.taskDeleted") && W.shown) showToast("success", data.message)
@@ -633,23 +788,26 @@ function refreshGeneral() {
   var r = backend.callSync("settings.getGeneralSettings", null)
   general = r && r.ok ? r.data : Object.assign({}, DEFAULT_GENERAL)
 }
-var lastRev = { candidates: -1, calculator: -1, store: -1, todoist: -1 }
+var lastRev = { candidates: -1, calculator: -1, store: -1, todoist: -1, bible: -1 }
 setInterval(function() {
   var candChanged = backend.candidatesRevision !== lastRev.candidates
   var calcChanged = backend.calculatorRevision !== lastRev.calculator
   var storeChanged = backend.storeRevision !== lastRev.store
   var todoChanged = backend.todoistRevision !== lastRev.todoist
+  var bibleChanged = backend.bibleRevision !== lastRev.bible
   lastRev.candidates = backend.candidatesRevision
   lastRev.calculator = backend.calculatorRevision
   lastRev.store = backend.storeRevision
   lastRev.todoist = backend.todoistRevision
+  lastRev.bible = backend.bibleRevision
   if (storeChanged) refreshGeneral()
   if (!W.shown) return
   // A scheduled keystroke rebuild already covers these revisions; running
   // a second synchronous rebuild here doubled the per-keystroke cost. [D]
   if (rebuildTimer) return
-  if (candChanged && !W.actionPanelOpen && !W.alert) rebuild(false)
+  if (candChanged && !W.actionPanelOpen && !W.alert && view().kind !== "bible") rebuild(false)
   else if (todoChanged && !W.actionPanelOpen && !W.alert) rebuild(false)
+  else if (bibleChanged && !W.actionPanelOpen && !W.alert && view().kind === "bible") rebuild(false)
   else if (calcChanged && !W.actionPanelOpen && W.query) rebuild(false)
   el.loader.classList.toggle("visible", backend.loading)
 }, 120)

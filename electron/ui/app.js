@@ -20,6 +20,7 @@ var Paths = require("../../plugin/core/Paths.js")
 var Schema = require("../../plugin/core/Schema.js")
 var RootSearch = require("../../plugin/core/RootSearch.js")
 var Todoist = require("../../plugin/core/Todoist.js")
+var QuickCapture = require("../../plugin/core/QuickCapture.js")
 var fs = require("fs")
 var path = require("path")
 
@@ -119,6 +120,7 @@ var W = {
   actions: [],
   actionPanelOpen: false,
   dropdownOpen: false,
+  versionPanelOpen: false,
   toastPanelOpen: false,
   aboutOpen: false,
   aboutRows: [],
@@ -151,7 +153,10 @@ function look() { return theme.look() }
 
 var el = {}
 ;["window", "card", "header", "lead", "lead-glyph", "query", "caret", "pills", "filterbutton",
-  "filter-title", "filter-caret", "header-hair", "loader", "body", "list", "todoform", "empty", "empty-glyph",
+  "filter-title", "filter-caret", "versionbutton", "version-title", "version-caret",
+  "header-hair", "loader", "body", "list", "todoform", "captureform", "captureinput",
+  "capturemeta", "capturehint", "capturecount", "bible", "bible-list", "bible-detail", "bible-text", "bible-ref",
+  "bible-copyright", "bible-badge", "bibleedit", "bibleeditinput", "bibleedithint", "empty", "empty-glyph",
   "empty-title", "empty-hint", "footer", "footer-left", "toast-icon", "toast-text", "toast-hint",
   "footer-right", "primary-title", "primary-hint", "footer-divider", "actions-title", "actions-hint",
   "actionpanel", "dropdown", "toastpanel", "infopanel", "info-title", "info-rows", "alert", "alert-box",
@@ -274,7 +279,10 @@ function placeholderText() {
   if (v.kind === "processes") return "Search processes…"
   if (v.kind === "windows-settings") return "Search settings pages…"
   if (v.kind === "web-search") return v.title + "…"
-  if (v.kind === "quick-capture") return "Type a note, then press ↵ to capture…"
+  if (v.kind === "quick-capture") return "Type a note…"
+  if (v.kind === "bible") return "Reference or words, e.g. rom 10.9…"
+  if (v.kind === "bible-import") return "Path to a Bible XML file…"
+  if (v.kind === "bible-edit") return "Corrected verse text…"
   if (v.kind === "todoist") return "Search tasks…"
   if (v.kind === "setting-edit") return "Type a folder path, then press ↵"
   return "Search for apps and commands…"
@@ -299,17 +307,32 @@ function renderHeader() {
   renderPills()
 
   var queryFontPx = Math.round(theme.font("heading") * 1.15 * zoom())
-  var filterVisible = isRoot && !compact()
+  // Bible Search owns the header's right side with its translation picker,
+  // so the root filter yields to it (the two never appear together). [D]
+  var versionVisible = view().kind === "bible"
+  var filterVisible = isRoot && !compact() && !versionVisible
   el.filterbutton.style.display = filterVisible ? "flex" : "none"
+  el.versionbutton.style.display = versionVisible ? "flex" : "none"
+  el.versionbutton.classList.toggle("open", W.versionPanelOpen)
+  if (versionVisible) {
+    var ver = null
+    try { ver = backend.callSync("bible.getVersion", null) } catch (e) {}
+    el.versionTitle.textContent = ver && ver.ok && ver.data ? ver.data.label : "Bible"
+  }
 
   var queryX = px(18) + px(28) + px(12)
   var headerW = el.card.clientWidth
-  var room = (filterVisible ? el.filterbutton.offsetLeft - px(12) : headerW - px(20)) - queryX
+  var rightAnchor = versionVisible ? el.versionbutton : (filterVisible ? el.filterbutton : null)
+  var room = (rightAnchor ? rightAnchor.offsetLeft - px(12) : headerW - px(20)) - queryX
   var pillsVisible = el.pills.childElementCount > 0
   var pillsW = pillsVisible ? el.pills.offsetWidth : 0
   var queryFont = queryFontPx + "px " + L.fontFamily
   var isAddFormHead = view().kind === "todoist-add"
-  var full = isAddFormHead ? "Add Task" : (W.query || (pillsVisible ? "" : placeholderText()))
+  var isCaptureHead = view().kind === "quick-capture"
+  var isBibleEditor = view().kind === "bible-edit" || view().kind === "bible-import"
+  var full = isAddFormHead ? "Add Task" : isCaptureHead ? "Quick Capture"
+    : (view().kind === "bible-edit" ? "Fix Translation" : view().kind === "bible-import" ? "Import Bible XML"
+      : (W.query || (pillsVisible ? "" : placeholderText())))
   var implicitW = measure(full, queryFont)
   var queryW = Math.min(implicitW, room - (pillsVisible ? pillsW + px(10) : 0))
 
@@ -323,11 +346,11 @@ function renderHeader() {
   el.query.textContent = implicitW > queryW
     ? elideLeft(full, queryW, function(t) { return measure(t, queryFont) })
     : full
-  el.query.style.opacity = (W.query || isAddFormHead) ? 1 : 0.45
+  el.query.style.opacity = (W.query || isAddFormHead || isCaptureHead || isBibleEditor) ? 1 : 0.45
   el.pills.style.left = (queryX + (W.query ? queryW : 0) + px(10)) + "px"
 
   // Caret: blinks on the 530 ms half-periods of the QML SequentialAnimation.
-  var caretVisible = W.shown && !W.actionPanelOpen && W.argFocus < 0 && !isAddFormHead
+  var caretVisible = W.shown && !W.actionPanelOpen && W.argFocus < 0 && !isAddFormHead && !isCaptureHead && !isBibleEditor
   el.caret.style.display = caretVisible ? "block" : "none"
   el.caret.style.height = (queryFontPx + theme.space(4)) + "px"
   var contentW = W.query ? Math.min(measure(W.query, queryFont), queryW) : 0

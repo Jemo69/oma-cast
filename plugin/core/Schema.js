@@ -59,6 +59,22 @@ var calculatorMigrations = [
   }
 ]
 
+// Bible modules (registry + active version + per-verse translation fixes).
+// Verse text lives in one compact JSON file per module under data/bible;
+// only the small registry and corrections live in this store. [D]
+var bibleMigrations = [
+  {
+    version: 1,
+    name: "bible",
+    up: function(doc) {
+      doc.versions = {}
+      doc.active = ""
+      doc.corrections = {}   // "versionId|verseKey" → corrected text
+      return doc
+    }
+  }
+]
+
 var SEARCH_HISTORY_LIMIT = 20
 
 function pushSearchHistory(history, query) {
@@ -73,7 +89,8 @@ function pushSearchHistory(history, query) {
 var documents = {
   settings: { file: "settings.json", migrations: settingsMigrations },
   frecency: { file: "frecency.json", migrations: frecencyMigrations },
-  calculator: { file: "calculator.json", migrations: calculatorMigrations }
+  calculator: { file: "calculator.json", migrations: calculatorMigrations },
+  bible: { file: "bible.json", migrations: bibleMigrations }
 }
 
 var configDefaults = {
@@ -162,6 +179,7 @@ if (typeof module !== "undefined") {
     settingsMigrations: settingsMigrations,
     frecencyMigrations: frecencyMigrations,
     calculatorMigrations: calculatorMigrations,
+    bibleMigrations: bibleMigrations,
     pushSearchHistory: pushSearchHistory,
     SEARCH_HISTORY_LIMIT: SEARCH_HISTORY_LIMIT,
     documents: documents,

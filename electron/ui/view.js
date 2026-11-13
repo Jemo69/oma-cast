@@ -22,7 +22,14 @@ function rowData(c, kind) {
     calcResult: String(c.calcResult || ""),
     calcInputCaption: String(c.calcInputCaption || ""),
     calcResultCaption: String(c.calcResultCaption || ""),
-    argsJson: JSON.stringify(c.arguments || [])
+    argsJson: JSON.stringify(c.arguments || []),
+    bibleKey: String(c.bibleKey || ""),
+    bibleVersion: String(c.bibleVersion || ""),
+    bibleText: String(c.bibleText || ""),
+    bibleReference: String(c.bibleReference || ""),
+    bibleCopyright: String(c.bibleCopyright || ""),
+    bibleCorrected: !!c.bibleCorrected,
+    bibleVerse: Number(c.bibleVerse || 0)
   }
 }
 
@@ -195,6 +202,43 @@ function bindRowPointer(node, index) {
   })
 }
 
+// The left pane's compact reference row — title, then a one-line snippet.
+function bibleRowEl(row, index) {
+  var node = document.createElement("div")
+  node.className = "bible-row" + (index === W.selectedIndex ? " selected" : "")
+  node.style.height = px(46) + "px"
+  node.dataset.index = String(index)
+  var ref = document.createElement("span")
+  ref.className = "ref"
+  ref.textContent = row.title
+  var snip = document.createElement("span")
+  snip.className = "snippet"
+  snip.textContent = row.subtitle || row.bibleReference
+  node.appendChild(ref)
+  node.appendChild(snip)
+  bindRowPointer(node, index)
+  return node
+}
+
+// The right pane mirrors the Raycast screenshot: verse text, reference with
+// the translation abbreviation, then the version's copyright notice. [D]
+function renderBibleDetail() {
+  if (view().kind !== "bible") return
+  var row = W.selectedRow
+  if (!row || !row.bibleText) {
+    el.bibleText.textContent = W.rows.length ? "" : "Search by reference (e.g. rom 10.9) or by words in the verse."
+    el.bibleRef.textContent = ""
+    el.bibleCopyright.textContent = ""
+    el.bibleBadge.classList.remove("visible")
+    return
+  }
+  el.bibleText.textContent = "[" + (row.bibleVerse || "") + "] " + row.bibleText
+  el.bibleRef.textContent = (row.bibleReference || row.title) + (row.typeLabel ? " (" + row.typeLabel + ")" : "")
+  el.bibleCopyright.textContent = row.bibleCopyright || ""
+  el.bibleBadge.textContent = "Corrected locally — source text preserved"
+  el.bibleBadge.classList.toggle("visible", !!row.bibleCorrected)
+}
+
 function renderList() {
   gate.reset()
   // The add view is a structured ExtensionForm (the editor card), not
@@ -217,16 +261,64 @@ function renderList() {
       W.formHandler.focusFirst()
     }
   } else if (W.formKey) { W.formKey = null; W.formHandler = null }
+  // Quick Capture is a multiline editor (Enter = newline, Ctrl+Enter =
+  // save): the textarea holds W.query, with a hint and a character
+  // counter underneath like the screenshot. [D]
+  var isCapture = view().kind === "quick-capture"
+  el.captureform.style.display = isCapture ? "block" : "none"
+  if (isCapture) {
+    if (!W.captureWired) {
+      W.captureWired = true
+      el.captureinput.addEventListener("input", function() {
+        if (el.captureinput.value !== W.query) setQuery(el.captureinput.value)
+      })
+    }
+    // Focused typing already matches W.query: only reset the box when
+    // the value came from elsewhere (push, pop, paste) so the caret
+    // never jumps mid-edit. [D]
+    if (document.activeElement !== el.captureinput && el.captureinput.value !== (W.query || "")) {
+      el.captureinput.value = W.query || ""
+    }
+    el.capturecount.textContent = QuickCapture.charCountLabel(W.query || "")
+    if (W.shown && document.activeElement !== el.captureinput && !W.actionPanelOpen && !W.alert) {
+      try { el.captureinput.focus() } catch (e) {}
+    }
+  }
+  // Bible Search is a two-pane surface: matched references on the left,
+  // the selected verse's text and copyright on the right. The correction
+  // editor is a full-width textarea like Quick Capture. [D]
+  var isBible = view().kind === "bible"
+  var isBibleEdit = view().kind === "bible-edit"
+  el.bible.style.display = isBible ? "flex" : "none"
+  el.bibleedit.style.display = isBibleEdit ? "block" : "none"
+  if (isBibleEdit) {
+    if (!W.bibleEditWired) {
+      W.bibleEditWired = true
+      el.bibleeditinput.addEventListener("input", function() {
+        if (el.bibleeditinput.value !== W.query) setQuery(el.bibleeditinput.value)
+      })
+    }
+    if (document.activeElement !== el.bibleeditinput && el.bibleeditinput.value !== (W.query || "")) {
+      el.bibleeditinput.value = W.query || ""
+    }
+    if (W.shown && document.activeElement !== el.bibleeditinput && !W.actionPanelOpen && !W.alert) {
+      try { el.bibleeditinput.focus() } catch (e) {}
+    }
+  }
   el.list.innerHTML = ""
+  el.bibleList.innerHTML = ""
   W.rows.forEach(function(row, index) {
-    if (row.rowKind === "section") el.list.appendChild(sectionRowEl(row))
+    if (isBible) el.bibleList.appendChild(bibleRowEl(row, index))
+    else if (row.rowKind === "section") el.list.appendChild(sectionRowEl(row))
     else if (row.rowKind === "calculator") el.list.appendChild(calcRowEl(row, index))
     else el.list.appendChild(itemRowEl(row, index))
   })
+  if (isBible) renderBibleDetail()
 
   var v = view()
   var isEditor = v.kind === "alias" || v.kind === "setting-edit"
-  var emptyVisible = (isEditor || W.rows.length === 0) && v.kind !== "todoist-add"
+  var emptyVisible = (isEditor || W.rows.length === 0) && v.kind !== "todoist-add" && v.kind !== "quick-capture"
+    && v.kind !== "bible" && v.kind !== "bible-edit" && v.kind !== "bible-import"
   el.empty.classList.toggle("visible", emptyVisible && !compact())
   if (emptyVisible) {
     var isAlias = v.kind === "alias"
@@ -244,13 +336,14 @@ function renderList() {
     el.emptyHint.textContent = isAlias
       ? "Typing the alias exactly in the root search puts this command on top. Leave it empty to remove it."
       : (isSettingEdit ? "Empty uses the default Notes folder."
-        : (v.kind === "quick-capture" && !W.query ? "Type a note, then press \u21b5 or Ctrl+\u21b5 to save it."
+        : (v.kind === "quick-capture" && !W.query ? "Type a note, then press Ctrl+\u21b5 to save it."
           : (v.kind === "todoist" && !W.query ? "Type to filter tasks."
             : (v.kind === "web-search" && !W.query ? "Type a query, then press \u21b5 to search."
             : (v.kind === "calculator-history" && !W.query ? "Type a calculation in the root search, then copy or paste the answer." : "")))))
     el.emptyHint.style.display = el.emptyHint.textContent ? "block" : "none"
   }
-  el.list.style.display = (isEditor || v.kind === "todoist-add") ? "none" : "block"
+  el.list.style.display = (isEditor || v.kind === "todoist-add" || v.kind === "quick-capture"
+    || v.kind === "bible" || v.kind === "bible-edit" || v.kind === "bible-import") ? "none" : "block"
   paintSelection()
 }
 
@@ -262,17 +355,23 @@ function paintSelection() {
     var answer = children[i].querySelector && children[i].querySelector(".pane.right .calc-text")
     if (answer) answer.style.color = idx === W.selectedIndex ? look().accent : look().foreground
   }
+  var bibleRows = el.bibleList.children
+  for (var j = 0; j < bibleRows.length; j++) {
+    var bIdx = bibleRows[j].dataset ? Number(bibleRows[j].dataset.index) : NaN
+    bibleRows[j].classList.toggle("selected", bIdx === W.selectedIndex)
+  }
 }
 
 function scrollTo(index, toBeginning) {
-  if (toBeginning) { el.list.scrollTop = 0; return }
-  var node = el.list.children[index]
+  var box = view().kind === "bible" ? el.bibleList : el.list
+  if (toBeginning) { box.scrollTop = 0; return }
+  var node = box.children[index]
   if (!node) return
   var top = node.offsetTop
   var bottom = top + node.offsetHeight
-  var vh = el.list.clientHeight
-  if (top < el.list.scrollTop) el.list.scrollTop = top
-  else if (bottom > el.list.scrollTop + vh) el.list.scrollTop = bottom - vh
+  var vh = box.clientHeight
+  if (top < box.scrollTop) box.scrollTop = top
+  else if (bottom > box.scrollTop + vh) box.scrollTop = bottom - vh
 }
 
 function select(index) {
@@ -287,6 +386,7 @@ function select(index) {
   W.argDefs = W.selectedRow && W.selectedRow.argsJson ? JSON.parse(W.selectedRow.argsJson) : []
   if (index >= 0) scrollTo(index, index === nextSelectable(-1, 1))
   paintSelection()
+  renderBibleDetail()
   renderHeader()
   renderFooter()
 }
@@ -484,6 +584,7 @@ function makePanel(id, placement, placeholder, onActivated) {
 var actionPanelState = makePanel("actionpanel", "bottom-right", "Search for actions…", function(id) { perform(id) })
 var dropdownState = makePanel("dropdown", "top-right", "Filter…", function(id) { setRootFilter(id) })
 var toastPanelState = makePanel("toastpanel", "bottom-left", "Search toast actions…", function(id) { runToastAction(id) })
+var versionPanelState = makePanel("versionpanel", "top-right", "Search translations…", function(id) { setBibleVersion(id) })
 
 // ---------------------------------------------------------------- info/alert
 function renderInfoPanel() {
@@ -545,9 +646,11 @@ function renderPanels() {
   actionPanelState.el.classList.toggle("open", W.actionPanelOpen)
   dropdownState.el.classList.toggle("open", W.dropdownOpen)
   toastPanelState.el.classList.toggle("open", W.toastPanelOpen)
+  versionPanelState.el.classList.toggle("open", W.versionPanelOpen)
   if (W.actionPanelOpen) { paintPanel(actionPanelState); panelGeometry(actionPanelState) }
   if (W.dropdownOpen) { paintPanel(dropdownState); panelGeometry(dropdownState) }
   if (W.toastPanelOpen) { paintPanel(toastPanelState); panelGeometry(toastPanelState) }
+  if (W.versionPanelOpen) { paintPanel(versionPanelState); panelGeometry(versionPanelState) }
   renderInfoPanel()
   renderAlert()
 }

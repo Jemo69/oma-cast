@@ -18,6 +18,9 @@
         <span id="query"></span>
         <div id="caret"></div>
         <div id="pills"></div>
+        <div id="versionbutton">
+          <span id="version-title"></span><span id="version-caret">▾</span>
+        </div>
         <div id="filterbutton">
           <span id="filter-title"></span><span id="filter-caret">▾</span>
         </div>
@@ -27,6 +30,25 @@
       <div id="body">
         <div id="list"></div>
         <div id="todoform" style="display:none"></div>
+        <div id="captureform" style="display:none">
+          <textarea id="captureinput" rows="8" placeholder="Type a note…"></textarea>
+          <div id="capturemeta"><span id="capturehint">Enter newline · Ctrl+↵ save</span><span id="capturecount"></span></div>
+        </div>
+        <!-- Two-pane Bible Search: matched references left, verse text right.
+             The layout and typography follow the Raycast screenshot. [D] -->
+        <div id="bible" style="display:none">
+          <div id="bible-list"></div>
+          <div id="bible-detail">
+            <div id="bible-text"></div>
+            <div id="bible-ref"></div>
+            <div id="bible-copyright"></div>
+            <div id="bible-badge"></div>
+          </div>
+        </div>
+        <div id="bibleedit" style="display:none">
+          <textarea id="bibleeditinput" rows="8" placeholder="Corrected verse text…"></textarea>
+          <div id="bibleedithint">Enter newline · Ctrl+↵ save · Esc cancel</div>
+        </div>
         <div id="empty">
           <div id="empty-glyph"></div>
           <div id="empty-title"></div>
@@ -60,6 +82,11 @@
         <div class="panel-search"><span></span></div>
       </div>
       <div id="toastpanel" class="panel">
+        <div class="panel-list"></div>
+        <div class="panel-sep"></div>
+        <div class="panel-search"><span></span></div>
+      </div>
+      <div id="versionpanel" class="panel">
         <div class="panel-list"></div>
         <div class="panel-sep"></div>
         <div class="panel-search"><span></span></div>
